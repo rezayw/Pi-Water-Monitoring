@@ -1,0 +1,26 @@
+{
+  "source": "ot-lab/09_integrated_hardware_test.py + test buzzer GPIO18",
+  "relay_active_low": true,
+  "buttons": [
+    { "name": "START", "pin": 17, "active_low": true },
+    { "name": "STOP", "pin": 27, "active_low": true },
+    { "name": "EMERGENCY", "pin": 22, "active_low": true },
+    { "name": "RESET", "pin": 23, "active_low": true }
+  ],
+  "leds": [
+    { "name": "GREEN", "pin": 12, "color": "#57d38c" },
+    { "name": "YELLOW", "pin": 13, "color": "#f5b642" },
+    { "name": "RED", "pin": 19, "color": "#ff5d5d" },
+    { "name": "WHITE", "pin": 26, "color": "#e7eef8" }
+  ],
+  "relays": [
+    { "name": "IN1", "label": "K1", "pin": 16 },
+    { "name": "IN2", "label": "K2", "pin": 20 },
+    { "name": "IN3", "label": "K3", "pin": 21 },
+    { "name": "IN4", "label": "K4", "pin": 24 }
+  ],
+  "buzzer": { "pin": 18, "active_high": false },
+  "hx711": { "dt_pin": 5, "sck_pin": 6 },
+  "rfid": { "bus": 0, "device": 0, "rst_pin": 25, "speed_hz": 100000 },
+  "thermometer": { "pin": 4, "w1_family": "28" }
+}

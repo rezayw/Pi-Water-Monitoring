@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pi Capacity Monitor</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<div class="login-gate" id="login-gate" hidden>
+  <div class="login-card" role="dialog" aria-modal="true" aria-labelledby="login-title">
+    <div class="login-badge" aria-hidden="true">
+      <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4" width="6.5" height="16" rx="1.5"></rect>
+        <path d="M13.5 8.5a5 5 0 0 1 0 7M16.5 6a8.5 8.5 0 0 1 0 12"></path>
+      </svg>
+    </div>
+    <h2 id="login-title">Masuk dengan Kartu RFID</h2>
+    <p class="login-sub">Tempelkan kartu terdaftar ke reader RC522 di Raspberry Pi.</p>
+    <div class="login-status" id="login-status">Menyiapkan reader…</div>
+    <div class="login-spinner" id="login-spinner" aria-hidden="true"></div>
+    <button type="button" class="login-retry" id="login-retry">Coba lagi</button>
+    <p class="login-foot">Dashboard terkunci sampai kartu terverifikasi.</p>
+  </div>
+</div>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"></rect>
+        <path d="M9 16V8h6M9 12h5"></path>
+        <path d="M2 8h2M2 12h2M2 16h2M20 8h2M20 12h2M20 16h2M8 2v2M12 2v2M16 2v2M8 20v2M12 20v2M16 20v2"></path>
+      </svg>
+    </div>
+    <div>
+      <h1>Pi Capacity Monitor</h1>
+      <p id="host-line">Menghubungkan ke Raspberry Pi…</p>
+    </div>
+  </div>
+  <nav class="nav" id="nav" aria-label="Menu dashboard">
+    <button data-view="overview" class="active">Ringkasan</button>
+    <button data-view="gpio">GPIO</button>
+    <button data-view="testing">Testing</button>
+    <button data-view="log">Log</button>
+    <button data-view="users" class="hidden">Akun</button>
+  </nav>
+
+  <div class="topbar-right">
+    <div class="chip user-chip hidden" id="user-chip">
+      <b id="user-chip-name">—</b>
+      <span class="role-badge" id="user-chip-role">—</span>
+    </div>
+    <button type="button" class="chip auth-out hidden" id="logout-btn" title="Keluar dari sesi RFID">Keluar</button>
+    <div class="chip" id="chip-uptime">uptime <b>—</b></div>
+    <div class="chip load" id="chip-load">load <b>—</b></div>
+    <div class="chip" id="chip-freq">freq <b>—</b></div>
+    <div class="conn" id="conn"><span class="dot"></span><span id="conn-text">Menghubungkan</span></div>
+  </div>
+</header>
+
+<div class="banner hidden" id="banner"><span id="banner-icon">⚠</span><span id="banner-text"></span></div>
+
+<main>
+
+  <div id="view-overview">
+  <section class="gauges">
+    <article class="card gauge" id="gauge-cpu" style="--g: var(--teal)">
+      <div class="gauge-ring">
+        <svg viewBox="0 0 120 120" width="100%" height="100%">
+          <circle class="ring-track" cx="60" cy="60" r="52"></circle>
+          <circle class="ring-bar" id="ring-cpu" cx="60" cy="60" r="52" stroke-dasharray="326.73" stroke-dashoffset="326.73"></circle>
+        </svg>
+        <div class="g-val" id="val-cpu">—</div>
+      </div>
+      <div class="gauge-info">
+        <div class="gauge-label"><span class="mini-dot"></span>CPU</div>
+        <div class="gauge-sub" id="sub-cpu">— core · — GHz</div>
+        <div class="cores" id="cores"></div>
+      </div>
+    </article>
+
+    <article class="card gauge" id="gauge-mem" style="--g: var(--blue)">
+      <div class="gauge-ring">
+        <svg viewBox="0 0 120 120" width="100%" height="100%">
+          <circle class="ring-track" cx="60" cy="60" r="52"></circle>
+          <circle class="ring-bar" id="ring-mem" cx="60" cy="60" r="52" stroke-dasharray="326.73" stroke-dashoffset="326.73"></circle>
+        </svg>
+        <div class="g-val" id="val-mem">—</div>
+      </div>
+      <div class="gauge-info">
+        <div class="gauge-label"><span class="mini-dot"></span>Memori</div>
+        <div class="gauge-sub" id="sub-mem">— / — GB</div>
+        <div class="gauge-sub" id="sub-swap">swap —</div>
+      </div>
+    </article>
+
+    <article class="card gauge" id="gauge-disk" style="--g: var(--violet)">
+      <div class="gauge-ring">
+        <svg viewBox="0 0 120 120" width="100%" height="100%">
+          <circle class="ring-track" cx="60" cy="60" r="52"></circle>
+          <circle class="ring-bar" id="ring-disk" cx="60" cy="60" r="52" stroke-dasharray="326.73" stroke-dashoffset="326.73"></circle>
+        </svg>
+        <div class="g-val" id="val-disk">—</div>
+      </div>
+      <div class="gauge-info">
+        <div class="gauge-label"><span class="mini-dot"></span>Disk <span id="disk-mount">/</span></div>
+        <div class="gauge-sub" id="sub-disk">—</div>
+        <div class="gauge-sub" id="sub-disk2">—</div>
+      </div>
+    </article>
+
+    <article class="card gauge" id="gauge-temp" style="--g: var(--amber)">
+      <div class="gauge-ring">
+        <svg viewBox="0 0 120 120" width="100%" height="100%">
+          <circle class="ring-track" cx="60" cy="60" r="52"></circle>
+          <circle class="ring-bar" id="ring-temp" cx="60" cy="60" r="52" stroke-dasharray="326.73" stroke-dashoffset="326.73"></circle>
+        </svg>
+        <div class="g-val" id="val-temp">—</div>
+      </div>
+      <div class="gauge-info">
+        <div class="gauge-label"><span class="mini-dot"></span>Suhu CPU</div>
+        <div class="gauge-sub" id="sub-temp">batas 85 °C</div>
+        <div class="gauge-sub" id="sub-temp2">—</div>
+      </div>
+    </article>
+  </section>
+
+  <section class="grid-main">
+    <article class="card">
+      <div class="card-head">
+        <h2>Realtime <span class="muted">120 detik terakhir · 1 Hz</span></h2>
+        <div class="legend">
+          <span><i style="background:var(--teal)"></i>CPU</span>
+          <span><i style="background:var(--blue)"></i>RAM</span>
+          <span><i style="background:var(--amber)"></i>Suhu</span>
+        </div>
+      </div>
+      <div class="charts2x2">
+        <figure class="mini">
+          <figcaption><span>CPU &amp; RAM</span><span class="v" id="cap-cpuram">—</span></figcaption>
+          <canvas id="chart-cpuram"></canvas>
+        </figure>
+        <figure class="mini">
+          <figcaption><span>Suhu CPU</span><span class="v" id="cap-temp">—</span></figcaption>
+          <canvas id="chart-temp"></canvas>
+        </figure>
+        <figure class="mini">
+          <figcaption><span>Jaringan</span><span class="v" id="cap-net">—</span></figcaption>
+          <canvas id="chart-net"></canvas>
+        </figure>
+        <figure class="mini">
+          <figcaption><span>Disk I/O</span><span class="v" id="cap-io">—</span></figcaption>
+          <canvas id="chart-io"></canvas>
+        </figure>
+      </div>
+    </article>
+
+    <article class="card capacity">
+      <div class="card-head">
+        <h2>Capacity Planning</h2>
+        <span class="pill learning" id="summary-pill">mengumpulkan data</span>
+      </div>
+      <div class="disk-block" id="disk-block">
+        <div class="hint">Menunggu data disk…</div>
+      </div>
+      <div class="health-grid">
+        <div class="tile"><div class="k">Puncak RAM 24 jam</div><div class="v" id="tile-ram24">—</div></div>
+        <div class="tile"><div class="k">Puncak RAM 7 hari</div><div class="v" id="tile-ram7">—</div></div>
+        <div class="tile"><div class="k">CPU p95 7 hari</div><div class="v" id="tile-cpu95">—</div></div>
+        <div class="tile"><div class="k">Suhu maks 24 jam</div><div class="v" id="tile-temp24">—</div></div>
+        <div class="tile"><div class="k">OOM kill</div><div class="v" id="tile-oom">—</div></div>
+        <div class="tile"><div class="k">Riwayat</div><div class="v" id="tile-span">—</div></div>
+      </div>
+      <div class="throttle" id="throttle-tags"></div>
+      <p class="hint" id="capacity-hint">Perkiraan penuh dari regresi tren pemakaian disk. Butuh minimal 2 jam data agar akurat.</p>
+    </article>
+  </section>
+
+  <section class="grid-bottom">
+    <article class="card history">
+      <div class="card-head">
+        <h2>Riwayat Pemanfaatan</h2>
+        <div class="tabs" id="range-tabs">
+          <button data-hours="1">1 jam</button>
+          <button data-hours="6" class="active">6 jam</button>
+          <button data-hours="24">24 jam</button>
+          <button data-hours="168">7 hari</button>
+          <button data-hours="720">30 hari</button>
+        </div>
+      </div>
+      <canvas id="chart-history"></canvas>
+      <div class="legend">
+        <span><i style="background:var(--teal)"></i>CPU</span>
+        <span><i style="background:var(--blue)"></i>RAM</span>
+        <span><i style="background:var(--amber)"></i>Suhu (sumbu kanan)</span>
+      </div>
+      <div class="sub-head">
+        <h3>Disk terpakai</h3>
+        <span class="v" id="cap-diskhist" style="font-size:10px;color:var(--dim)"></span>
+      </div>
+      <canvas class="disk" id="chart-disk-history"></canvas>
+    </article>
+
+    <article class="card procs">
+      <div class="card-head">
+        <h2>Proses Teratas</h2>
+        <div class="tabs" id="proc-tabs">
+          <button data-mode="cpu" class="active">CPU</button>
+          <button data-mode="mem">RAM</button>
+        </div>
+      </div>
+      <table class="proc-table">
+        <thead><tr><th>PID</th><th>Proses</th><th>CPU</th><th>RAM</th></tr></thead>
+        <tbody id="proc-body">
+          <tr><td colspan="4" style="color:var(--dim)">Menunggu data…</td></tr>
+        </tbody>
+      </table>
+      <div class="system-info" id="system-info"></div>
+    </article>
+  </section>
+  </div>
+
+  <div id="view-gpio" class="hidden">
+    <div class="gpio-head">
+      <div>
+        <h2>GPIO Monitoring</h2>
+        <p>Header 40-pin Raspberry Pi 4 · status pin dan perangkat terpasang</p>
+      </div>
+      <div class="gpio-head-right">
+        <span class="pill" id="gpio-updated">menunggu data…</span>
+        <span class="tag ok" id="gpio-source">pinctrl</span>
+      </div>
+    </div>
+
+    <section class="gpio-stats">
+      <article class="stat-card">
+        <div class="sk">Pin GPIO kosong / bebas</div>
+        <div class="sv" id="stat-free">—</div>
+        <div class="ss">dari <span id="stat-total">—</span> pin GPIO di header</div>
+      </article>
+      <article class="stat-card">
+        <div class="sk">Pin dipakai</div>
+        <div class="sv" id="stat-used">—</div>
+        <div class="ss" id="stat-used-list">—</div>
+      </article>
+      <article class="stat-card">
+        <div class="sk">Perangkat terpasang</div>
+        <div class="sv" id="stat-devices">—</div>
+        <div class="ss" id="stat-device-sub">1-Wire · I2C · SPI · HAT</div>
+      </article>
+      <article class="stat-card">
+        <div class="sk">Bus aktif</div>
+        <div class="sv" id="stat-buses">—</div>
+        <div class="ss" id="stat-bus-list">—</div>
+      </article>
+    </section>
+
+    <section class="gpio-grid">
+      <article class="card board-card">
+        <div class="card-head">
+          <h2>Header 40-pin</h2>
+          <div class="legend board-legend">
+            <span><i class="dot-used"></i>Dipakai</span>
+            <span><i class="dot-assigned"></i>Terpasang</span>
+            <span><i class="dot-free"></i>Bebas</span>
+            <span><i class="dot-pwr"></i>Daya/GND</span>
+          </div>
+        </div>
+        <div class="board" id="gpio-board">
+          <div class="hint">Memuat pin header…</div>
+        </div>
+        <p class="hint board-hint">Klik pin untuk detail. "Dipakai" = diklaim driver/output aktif; "Terpasang" = perangkat di <span class="mono">devices.json</span>; "Bebas" = tidak terdeteksi. Titik = level HIGH/LOW.</p>
+      </article>
+
+      <div class="gpio-side">
+        <article class="card pin-detail-card">
+          <div class="card-head">
+            <h2>Detail Pin</h2>
+            <span class="pill" id="pin-badge">pilih pin</span>
+          </div>
+          <div id="pin-detail-body">
+            <div class="hint">Pilih salah satu pin pada header 40-pin.</div>
+          </div>
+        </article>
+
+        <article class="card devices-card">
+          <div class="card-head">
+            <h2>Driver Terdeteksi</h2>
+            <span class="pill" id="device-count">—</span>
+          </div>
+          <div id="device-list">
+            <div class="hint">Memuat…</div>
+          </div>
+          <p class="hint">Dari 1-Wire, I2C, SPI, HAT EEPROM, dan consumer GPIO. Perangkat pasif tanpa driver tidak dapat dideteksi.</p>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <h2>Bus &amp; Konfigurasi</h2>
+            <span class="pill" id="gpio-age">—</span>
+          </div>
+          <div id="gpio-config">
+            <div class="hint">Memuat…</div>
+          </div>
+          <p class="hint">Status "bebas" hanya berdasarkan software (pinctrl/gpioinfo). LED, tombol, atau sensor pasif yang tidak mengklaim pin tidak dapat dideteksi tanpa sirkuit tambahan.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="gpio-table-section">
+      <article class="card">
+        <div class="card-head">
+          <h2>Semua Pin Header</h2>
+          <div class="tabs" id="pin-filter">
+            <button data-filter="all" class="active">Semua</button>
+            <button data-filter="free">Bebas</button>
+            <button data-filter="used">Dipakai</button>
+          </div>
+        </div>
+        <div class="pin-table-wrap">
+          <table class="pin-table">
+            <thead>
+              <tr><th>Fisik</th><th>GPIO</th><th>Fungsi</th><th>Level</th><th>Status</th><th>Perangkat / Consumer</th></tr>
+            </thead>
+            <tbody id="pin-table-body">
+              <tr><td colspan="6" class="hint">Memuat…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+  </div>
+
+  <div id="view-testing" class="hidden">
+    <div class="gpio-head">
+      <div>
+        <h2>Testing Perangkat</h2>
+        <p>LED · buzzer · relay · tombol · RFID · loadcell · DS18B20 — <span id="test-source-label">mapping OT Lab</span></p>
+      </div>
+      <div class="gpio-head-right">
+        <span class="pill" id="test-agent-pill">menghubungkan…</span>
+        <button type="button" class="btn danger" id="test-all-off">Semua Output OFF</button>
+      </div>
+    </div>
+
+    <div class="test-note" id="test-note">
+      <b>Perhatian:</b> relay dapat mengaktifkan perangkat fisik. Relay memakai pulse singkat + konfirmasi. Jika relay tidak klik, ubah logika relay di kartu Relay.
+    </div>
+    <div class="test-msg" id="test-msg">Siap.</div>
+
+    <section class="test-grid">
+      <article class="card test-card tc-led">
+        <div class="card-head"><h2>LED</h2><span class="pill" id="led-summary">4 channel</span></div>
+        <div class="test-list" id="led-list"><div class="hint">Memuat…</div></div>
+      </article>
+
+      <article class="card test-card tc-relay">
+        <div class="card-head"><h2>Relay</h2><span class="pill" id="relay-summary">—</span></div>
+        <div class="test-list" id="relay-list"><div class="hint">Memuat…</div></div>
+        <div class="test-actions">
+          <button type="button" class="btn ghost small" id="relay-mode">Logika: aktif LOW</button>
+        </div>
+        <p class="hint">Pulse 1 detik dan auto-off. Konfirmasi setiap kali relay ON.</p>
+      </article>
+
+      <article class="card test-card tc-buzzer">
+        <div class="card-head"><h2>Buzzer</h2><span class="pill" id="buzzer-summary">off</span></div>
+        <div class="test-actions vertical">
+          <button type="button" class="btn primary" id="buzzer-beep">Beep 0,4 dtk</button>
+          <button type="button" class="btn" id="buzzer-beep-long">Beep 1,5 dtk</button>
+          <button type="button" class="btn ghost" id="buzzer-off">OFF</button>
+        </div>
+        <p class="hint">GPIO18 · aktif LOW · auto-off.</p>
+      </article>
+
+      <article class="card test-card tc-buttons">
+        <div class="card-head"><h2>Tombol</h2><span class="pill" id="button-summary">—</span></div>
+        <div class="test-list" id="button-list"><div class="hint">Memuat…</div></div>
+        <div class="test-actions">
+          <button type="button" class="btn ghost small" id="button-reset">Reset hitungan</button>
+        </div>
+        <p class="hint">Tekan tombol; status live diperbarui tiap detik.</p>
+      </article>
+
+      <article class="card test-card tc-rfid">
+        <div class="card-head"><h2>RFID RC522</h2><span class="pill" id="rfid-version">—</span></div>
+        <div class="test-actions">
+          <button type="button" class="btn primary" id="rfid-read">Baca kartu</button>
+        </div>
+        <div class="test-readout" id="rfid-result">Tempelkan kartu, lalu klik Baca.</div>
+        <p class="hint">SPI0 CE0 · RST GPIO25.</p>
+      </article>
+
+      <article class="card test-card tc-loadcell">
+        <div class="card-head"><h2>Loadcell HX711</h2><span class="pill" id="loadcell-state">—</span></div>
+        <div class="readout-row">
+          <div class="readout"><div class="rk">RAW</div><div class="rv" id="loadcell-raw">—</div></div>
+          <div class="readout"><div class="rk">Berat</div><div class="rv" id="loadcell-grams">—</div></div>
+          <div class="readout"><div class="rk">Air</div><div class="rv" id="loadcell-ml">—</div></div>
+        </div>
+        <p class="hint" id="loadcell-note">GPIO5/6 · membaca otomatis tiap 5 detik.</p>
+      </article>
+
+      <article class="card test-card tc-temp">
+        <div class="card-head"><h2>Thermometer</h2><span class="pill" id="temp-state">—</span></div>
+        <div class="readout-row">
+          <div class="readout"><div class="rk">Suhu</div><div class="rv" id="temp-value">—</div></div>
+          <div class="readout"><div class="rk">Sensor</div><div class="rv small" id="temp-id">—</div></div>
+        </div>
+        <p class="hint">DS18B20 1-Wire GPIO4 · dibaca tiap 5 detik.</p>
+      </article>
+
+      <article class="card test-card tc-map">
+        <div class="card-head"><h2>Mapping Perangkat</h2><span class="pill" id="test-map-source">—</span></div>
+        <div class="mapping-list" id="test-mapping"><div class="hint">Memuat…</div></div>
+        <p class="hint">Ubah <span class="mono">devices.json</span> jika wiring berubah, lalu restart server.</p>
+      </article>
+    </section>
+  </div>
+
+  <div id="view-log" class="hidden">
+    <section class="card log-toolbar">
+      <div class="card-head">
+        <h2>Log Aktivitas</h2>
+        <span class="pill" id="log-total">—</span>
+      </div>
+      <div class="log-filters">
+        <label class="log-field">
+          <span>Kategori</span>
+          <select id="log-category">
+            <option value="">Semua</option>
+            <option value="auth">Auth</option>
+            <option value="connection">Koneksi</option>
+            <option value="hardware">Hardware</option>
+            <option value="user">Akun</option>
+            <option value="server">Server</option>
+          </select>
+        </label>
+        <label class="log-field">
+          <span>Level</span>
+          <select id="log-level">
+            <option value="">Semua</option>
+            <option value="info">Info</option>
+            <option value="warn">Warn</option>
+            <option value="error">Error</option>
+          </select>
+        </label>
+        <label class="log-field">
+          <span>Rentang</span>
+          <select id="log-hours">
+            <option value="1">1 jam</option>
+            <option value="24" selected>24 jam</option>
+            <option value="168">7 hari</option>
+            <option value="720">30 hari</option>
+            <option value="0">Semua</option>
+          </select>
+        </label>
+        <label class="log-field grow">
+          <span>Cari</span>
+          <input id="log-search" type="search" placeholder="pesan, UID, IP…" autocomplete="off">
+        </label>
+        <div class="log-actions">
+          <button type="button" class="btn small" id="log-refresh">Muat ulang</button>
+          <button type="button" class="btn small" id="log-export">Ekspor CSV</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card log-card">
+      <div class="log-table-wrap">
+        <table class="log-table">
+          <thead>
+            <tr>
+              <th>Waktu</th>
+              <th>Level</th>
+              <th>Kategori</th>
+              <th>Pesan</th>
+              <th>Aktor</th>
+              <th>IP</th>
+            </tr>
+          </thead>
+          <tbody id="log-body">
+            <tr><td colspan="6" class="log-empty">Memuat…</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="log-foot">
+        <span class="hint" id="log-hint">—</span>
+        <button type="button" class="btn ghost small" id="log-more">Muat lebih banyak</button>
+      </div>
+    </section>
+  </div>
+
+  <div id="view-users" class="hidden">
+    <section class="card users-panel">
+      <div class="card-head">
+        <h2>Kelola Akun</h2>
+        <span class="pill" id="users-total">—</span>
+      </div>
+      <form id="user-form" class="user-form" autocomplete="off">
+        <div class="user-form-grid">
+          <label class="log-field">
+            <span>UID RFID</span>
+            <input id="user-uid" readonly placeholder="Scan kartu dulu">
+          </label>
+          <div class="log-field">
+            <span>&nbsp;</span>
+            <button type="button" class="btn primary" id="user-scan">Scan kartu</button>
+          </div>
+          <label class="log-field grow">
+            <span>Nama</span>
+            <input id="user-name" maxlength="80" placeholder="Nama lengkap">
+          </label>
+          <label class="log-field grow">
+            <span>Email</span>
+            <input id="user-email" type="email" maxlength="120" placeholder="nama@contoh.com">
+          </label>
+          <label class="log-field">
+            <span>Role</span>
+            <select id="user-role">
+              <option value="observer">Observer</option>
+              <option value="tester">Tester</option>
+              <option value="admin">Admin</option>
+            </select>
+          </label>
+        </div>
+        <div class="user-form-foot">
+          <span class="hint" id="user-form-msg">Scan kartu user, isi nama/email, lalu simpan.</span>
+          <div class="user-form-buttons">
+            <button type="button" class="btn ghost small hidden" id="user-cancel">Batal</button>
+            <button type="submit" class="btn primary small" id="user-save">Daftarkan akun</button>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <section class="card log-card">
+      <div class="log-table-wrap">
+        <table class="log-table users-table">
+          <thead>
+            <tr>
+              <th>Nama</th>
+              <th>Email</th>
+              <th>Role</th>
+              <th>UID</th>
+              <th>Status</th>
+              <th>Login terakhir</th>
+              <th>Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="users-body">
+            <tr><td colspan="7" class="log-empty">Memuat…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <footer>
+    <span>Realtime via SSH · sampel 15 detik · retensi metrik 90 hari · log 180 hari · <span class="mono">data/monitor.db · logs.db · users.db</span></span>
+    <span>diperbarui <span id="footer-updated">—</span></span>
+  </footer>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>
