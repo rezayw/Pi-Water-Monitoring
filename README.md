@@ -141,7 +141,7 @@ Buat/pasang key (file wajib ada; server memeriksanya saat start):
 
 ```sh
 ssh-keygen -t ed25519 -f ssh/id_raspi -N ""
-type ssh\id_raspi.pub | ssh lab@192.168.1.50 "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
+cat ssh/id_raspi.pub | ssh lab@192.168.1.50 "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
 ```
 
 Jika key memakai passphrase, isi `pass_sshkey` dengan passphrase tersebut.
@@ -150,7 +150,7 @@ Jika memakai password SSH, isi password-nya; server mencoba key lalu password.
 ### 2. Bootstrap admin RFID
 
 ```sh
-copy auth.example.json auth.json
+cp auth.example.json auth.json
 ```
 
 Isi `allowed_uids` dengan UID kartu admin pertama:
