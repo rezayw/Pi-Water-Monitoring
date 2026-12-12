@@ -31,6 +31,7 @@ const S = {
   testLoadTimer: null,
   testBusy: false,
   testRelayActiveLow: true,
+  testRelayUntil: {},
   testLoadStart: null,
   log: { items: [], total: 0, limit: 100, timer: null, loading: false, searchTimer: null },
   users: { items: [], roles: [], editing: null, scanToken: "", scanning: false, saving: false, authEnabled: true },
@@ -1455,12 +1456,16 @@ function renderTestLists() {
 
   $("relay-list").innerHTML = relays.map((relay) => {
     const on = !!relaysOn[relay.name];
+    const until = S.testRelayUntil[relay.name] || 0;
+    const left = on && until ? Math.max(0, Math.ceil((until - Date.now()) / 1000)) : 0;
+    if (!on && until) delete S.testRelayUntil[relay.name];
+    const stateText = on ? (left ? "ON " + left + "s" : "ON") : "OFF";
     return `<div class="test-row">
       <span class="test-dot ${on ? "on" : ""}"></span>
       <span class="test-name">${esc(relay.label || relay.name)} <small>GP${relay.pin}</small></span>
-      <span class="test-state ${on ? "on" : ""}">${on ? "ON" : "OFF"}</span>
+      <span class="test-state ${on ? "on" : ""}">${stateText}</span>
       <span class="test-btns">
-        <button type="button" class="btn small primary" data-test="relay-pulse" data-name="${esc(relay.name)}">Pulse</button>
+        <button type="button" class="btn small primary" data-test="relay-pulse" data-name="${esc(relay.name)}">Pulse 20s</button>
         <button type="button" class="btn small ghost" data-test="relay-off" data-name="${esc(relay.name)}">OFF</button>
       </span>
     </div>`;
@@ -1530,21 +1535,30 @@ async function waitForTestIdle(maxMs = 3000) {
 }
 
 async function testAction(payload, opts = {}) {
-  if (S.testBusy && !(await waitForTestIdle(3000))) {
+  if (!opts.fast && S.testBusy && !(await waitForTestIdle(3000))) {
     setTestMsg("Perangkat masih sibuk, coba lagi…", "busy");
-    return;
+    return false;
   }
   S.testBusy = true;
   if (opts.busy) setTestMsg(opts.busy, "busy");
+  const started = performance.now();
+  let ok = false;
   try {
-    await postTestJSON("/api/test/action", payload);
-    setTestMsg(opts.done || "Perintah berhasil.", "ok");
+    const data = await postTestJSON("/api/test/action", payload);
+    const elapsed = Math.round(performance.now() - started);
+    const agentMs = data && data.agent_ms !== undefined ? data.agent_ms : null;
+    const suffix = opts.timing
+      ? " · " + elapsed + " ms" + (agentMs !== null ? " (agent " + agentMs + " ms)" : "")
+      : "";
+    setTestMsg((opts.done || "Perintah berhasil.") + suffix, "ok");
+    ok = true;
   } catch (err) {
     setTestMsg("Gagal: " + err.message, "err");
   } finally {
     S.testBusy = false;
   }
-  await loadTestStatus(true);
+  if (!opts.fast) await loadTestStatus(true);
+  return ok;
 }
 
 async function readTemperature() {
@@ -1996,56 +2010,79 @@ function initDashboard() {
 
   $("test-all-off").addEventListener("click", () => testAction(
     { action: "all_off" },
-    { busy: "Mematikan semua output…", done: "Semua output OFF." },
+    { busy: "Mematikan semua output…", done: "Semua output OFF.", fast: true },
   ));
   $("led-list").addEventListener("click", (ev) => {
     const btn = ev.target.closest("button[data-test]");
     if (!btn) return;
     const name = btn.dataset.name;
-    if (btn.dataset.test === "led-on") {
-      testAction({ action: "led", name, on: true }, { done: "LED " + name + " ON." });
-    } else if (btn.dataset.test === "led-off") {
-      testAction({ action: "led", name, on: false }, { done: "LED " + name + " OFF." });
-    }
+    if (btn.dataset.test !== "led-on" && btn.dataset.test !== "led-off") return;
+    const on = btn.dataset.test === "led-on";
+    testAction({ action: "led", name, on }, { done: "LED " + name + (on ? " ON." : " OFF."), fast: true })
+      .then((ok) => {
+        if (!ok) return;
+        if (S.testStatus && S.testStatus.outputs) {
+          S.testStatus.outputs.leds = { ...(S.testStatus.outputs.leds || {}), [name]: on };
+          renderTestLists();
+        }
+      });
   });
-  $("relay-list").addEventListener("click", (ev) => {
+  $("relay-list").addEventListener("click", async (ev) => {
     const btn = ev.target.closest("button[data-test]");
     if (!btn) return;
     const name = btn.dataset.name;
     const relay = ((S.testConfig && S.testConfig.devices.relays) || []).find((r) => r.name === name);
     const label = (relay && relay.label) || name;
     if (btn.dataset.test === "relay-pulse") {
-      if (!window.confirm("Aktifkan relay " + label + " selama 1 detik? Pastikan beban aman.")) return;
-      testAction(
-        { action: "relay", name, on: true, confirm: true, duration_ms: 1000 },
-        { busy: "Relay " + label + " ON…", done: "Pulse relay " + label + " dimulai (1 detik)." },
+      const ms = 20000;
+      if (!window.confirm("Aktifkan relay " + label + " selama " + (ms / 1000) + " detik? Pastikan beban aman.")) return;
+      const ok = await testAction(
+        { action: "relay", name, on: true, confirm: true, duration_ms: ms },
+        { busy: "Relay " + label + " ON…", done: "Pulse relay " + label + " dimulai (20 detik, auto-off).", fast: true, timing: true },
       );
+      if (ok) {
+        // Hitung mundur mulai saat perintah benar-benar diterima agent,
+        // jadi angka 20 muncul bersama klik relay.
+        S.testRelayUntil[name] = Date.now() + ms;
+        if (S.testStatus && S.testStatus.outputs) {
+          S.testStatus.outputs.relays = { ...(S.testStatus.outputs.relays || {}), [name]: true };
+        }
+      }
+      renderTestLists();
     } else if (btn.dataset.test === "relay-off") {
-      testAction({ action: "relay", name, on: false }, { done: "Relay " + label + " OFF." });
+      delete S.testRelayUntil[name];
+      testAction({ action: "relay", name, on: false }, { done: "Relay " + label + " OFF.", fast: true })
+        .then((ok) => {
+          if (!ok) return;
+          if (S.testStatus && S.testStatus.outputs) {
+            S.testStatus.outputs.relays = { ...(S.testStatus.outputs.relays || {}), [name]: false };
+            renderTestLists();
+          }
+        });
     }
   });
   $("relay-mode").addEventListener("click", () => {
     if (!window.confirm("Ubah logika relay? Semua relay akan dimatikan dulu.")) return;
     testAction(
       { action: "relay_mode", active_low: !S.testRelayActiveLow },
-      { busy: "Mengubah logika relay…", done: "Logika relay diubah." },
+      { busy: "Mengubah logika relay…", done: "Logika relay diubah.", fast: true },
     );
   });
   $("buzzer-beep").addEventListener("click", () => testAction(
     { action: "buzzer", on: true, duration_ms: 400 },
-    { busy: "Buzzer berbunyi…", done: "Beep 0,4 detik dimulai." },
+    { busy: "Buzzer berbunyi…", done: "Beep 0,4 detik dimulai.", fast: true },
   ));
   $("buzzer-beep-long").addEventListener("click", () => testAction(
     { action: "buzzer", on: true, duration_ms: 1500 },
-    { busy: "Buzzer berbunyi…", done: "Beep 1,5 detik dimulai." },
+    { busy: "Buzzer berbunyi…", done: "Beep 1,5 detik dimulai.", fast: true },
   ));
   $("buzzer-off").addEventListener("click", () => testAction(
     { action: "buzzer", on: false },
-    { done: "Buzzer OFF." },
+    { done: "Buzzer OFF.", fast: true },
   ));
   $("button-reset").addEventListener("click", () => testAction(
     { action: "reset_buttons" },
-    { done: "Hitungan tombol direset." },
+    { done: "Hitungan tombol direset.", fast: true },
   ));
   $("rfid-read").addEventListener("click", readRfid);
 

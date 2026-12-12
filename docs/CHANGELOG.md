@@ -3,6 +3,37 @@
 Catatan ini fokus pada perubahan yang memengaruhi perilaku hardware, API, dan
 cara kerja dashboard. Tanggal memakai waktu lokal proyek.
 
+## 2026-12-12 — Relay aktif LOW + pulse 20 detik dengan hitung mundur
+
+- Polaritas relay diverifikasi ulang dengan beban pompa: board ini **aktif
+  LOW** (GPIO LOW = pompa jalan, HIGH = berhenti). Kesimpulan awal "aktif
+  HIGH" salah karena bunyi klik juga muncul saat kontak lepas, bukan hanya
+  saat menempel. `devices.json` memakai `"relay_active_low": true`.
+- Modul relay wajib disuplai 5V di VCC (pin fisik 2/4): dengan 3.3V koil
+  hanya menarik ~2 detik lalu lepas dan COM–NO tidak pernah menutup. Setelah
+  VCC dipindah ke pin 2, pompa berjalan penuh.
+- `relay_release_to_input: false`: pin ditahan di level OFF (HIGH) sebagai
+  output. Agent sekarang juga men-drive semua pin relay ke OFF saat start dan
+  sesudah `GPIO.cleanup()`, karena cleanup mengembalikan pin ke input dan
+  kondisi mengambang sempat membuat pompa menyala terus setelah restart.
+- Tombol **Pulse** di kartu Relay sekarang 20 detik, bukan 1 detik, dan
+  menampilkan hitung mundur `ON Ns` di kolom status (state `testRelayUntil`,
+  diperbarui oleh polling 1 detik). `OFF` membatalkan hitung mundur.
+- Batas durasi relay dinaikkan: server `50–20000 ms`, agent
+  `set_relay` maksimum 20 detik.
+- `testAction()` sekarang mengembalikan status berhasil/gagal agar hitung
+  mundur hanya dimulai saat perintah benar-benar diterima.
+- Respons klik relay diperbaiki: pembaca stdin agent tidak lagi memblokir.
+  Perintah output dijawab di thread sendiri, perintah sensor masuk satu
+  worker serial (HX711 ~450 ms, DS18B20 ~790 ms). Uji harness dengan sensor
+  tiruan 1,9 detik: respons relay turun dari 2302 ms menjadi 301 ms. Respons
+  juga ditulis ke stdout asli (bukan `sys.stdout`) agar tidak terbelokkan
+  `redirect_stdout` library sensor. UI tidak lagi menunggu lock sensor
+  (`fast: true`) dan langsung menampilkan ON + hitung mundur.
+- Hitung mundur relay sekarang dimulai setelah POST sukses (saat relay ON),
+  bukan saat tombol diklik, supaya angka 20 tidak tampil mendahului relay.
+  Pesan status menampilkan durasi request (`· N ms`) untuk diagnosis.
+
 ## 2026-12-08 — Akun, role, dan registrasi RFID
 
 - Akun disimpan di `data/users.db` (`userstore.py`): UID unik, nama, email,

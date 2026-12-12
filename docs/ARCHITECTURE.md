@@ -165,8 +165,23 @@ Command yang didukung:
 - `GPIOAgent.call()` memakai `write_lock` agar command tidak saling
   menyisipkan baris JSON.
 - Setiap request mendapat `id`; response dicocokkan lewat `pending` queue.
+- Agent memakai dua jalur: perintah output (`led`, `buzzer`, `relay`,
+  `all_off`, `relay_mode`, `status`, `reset_buttons`) dijalankan di thread
+  sendiri sehingga langsung dijawab; perintah sensor (`read_thermometer`,
+  `read_loadcell`, `read_rfid`) masuk antrean satu worker serial agar sensor
+  tidak diakses bersamaan. Pembaca stdin tidak pernah memblokir, jadi relay
+  tidak mengantre di belakang sensor (terukur: HX711 ~450 ms, DS18B20
+  ~790 ms, RFID sampai 5 s).
+- Respons ditulis ke `STDOUT` yang ditangkap saat start, bukan `sys.stdout`,
+  karena `redirect_stdout` bersifat global dan bisa membelokkan respons ke
+  stderr saat library sensor mencetak sesuatu.
+- Semua tulis ke stdout agent diserialkan (`STDOUT_LOCK`); mutasi output
+  memakai `lock` (RLock) yang sama dengan state.
 - Timeout command: status 3 s; LED/buzzer/all_off/relay_mode 5 s; relay 6 s;
   thermometer 5 s; loadcell 10 s; RFID 12 s.
+- Di UI, aksi manual (relay/LED/buzzer/all-off) memakai `fast: true` sehingga
+  tidak menunggu lock sensor sampai 3 detik; hitung mundur relay dimulai
+  langsung dari respons POST.
 - `GPIO_AGENT.status_dict()` melaporkan `online`, `error`, `last_seen`, `pid`.
 - Jika agent belum siap, API mengembalikan 503, bukan menggantung.
 
@@ -319,8 +334,9 @@ menyamakan keduanya. Lihat [UI.md](UI.md).
   hardware tidak mengganggu metrik.
 - Semua output testing harus bisa dimatikan tanpa bergantung pada browser:
   agent `cleanup()` dan `all_off()`.
-- Pin relay dilepas ke input setelah pulse agar polaritas yang salah tidak
-  menahan beban dalam waktu lama.
+- Pin relay ditahan di level OFF setelah pulse (bukan dilepas ke input) agar
+  polaritas yang salah tidak menahan beban dalam waktu lama, dan agar pin
+  mengambang tidak menyalakan relay.
 - Buzzer OFF harus mengikuti polaritas (`active_high: false` untuk hardware
   saat ini).
 - Semua response JSON memakai `Cache-Control: no-store`.

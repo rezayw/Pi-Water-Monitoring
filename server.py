@@ -305,15 +305,49 @@ def build_assignments(devices):
 
 ASSIGNMENTS = build_assignments(DEVICES)
 
-SSH_BIN = os.environ.get("SSH_BIN") or shutil.which("ssh")
-if not SSH_BIN:
-    for cand in (
-        r"C:\Program Files\Git\usr\bin\ssh.exe",
-        r"C:\Windows\System32\OpenSSH\ssh.exe",
-    ):
-        if os.path.exists(cand):
-            SSH_BIN = cand
-            break
+def is_windows_openssh(path):
+    """True for C:\\Windows\\System32\\OpenSSH\\ssh.exe.
+
+    Build ini tidak bisa menjalankan askpass POSIX (#!/bin/sh): ssh gagal
+    mendekripsi kunci ber-passphrase, lalu jatuh ke auth password dan
+    memicu PerSourcePenalties di Pi.
+    """
+    p = (path or "").replace("/", "\\").lower()
+    return "\\system32\\openssh\\" in p
+
+
+def find_ssh():
+    """Pilih binary ssh yang kompatibel dengan data/askpass.sh.
+
+    SSH_BIN eksplisit selalu menang. Kalau PATH hanya berisi Windows OpenSSH,
+    cari ssh dari Git for Windows (MSYS) yang bisa menjalankan skrip shebang.
+    """
+    override = os.environ.get("SSH_BIN")
+    if override:
+        return override
+    found = shutil.which("ssh") or ""
+    git_ssh = []
+    for git in (shutil.which("git"),
+                r"C:\Program Files\Git\cmd\git.exe",
+                r"C:\Program Files (x86)\Git\cmd\git.exe"):
+        if not git:
+            continue
+        base = os.path.dirname(os.path.dirname(git))
+        cand = os.path.join(base, "usr", "bin", "ssh.exe")
+        if os.path.exists(cand) and cand not in git_ssh:
+            git_ssh.append(cand)
+    for cand in (r"C:\Program Files\Git\usr\bin\ssh.exe",
+                 r"C:\Program Files (x86)\Git\usr\bin\ssh.exe"):
+        if os.path.exists(cand) and cand not in git_ssh:
+            git_ssh.append(cand)
+    if found and not is_windows_openssh(found):
+        return found
+    if git_ssh:
+        return git_ssh[0]
+    return found
+
+
+SSH_BIN = find_ssh()
 
 
 # ---------------------------------------------------------------------------
@@ -522,6 +556,7 @@ class Collector(threading.Thread):
             "-i", KEY_PATH,
             "-o", "IdentitiesOnly=yes",
             "-o", "PreferredAuthentications=publickey,password,keyboard-interactive",
+            "-o", "NumberOfPasswordPrompts=1",
             "-o", "StrictHostKeyChecking=accept-new",
             "-o", "LogLevel=ERROR",
             "-o", "ConnectTimeout=30",
@@ -597,7 +632,16 @@ class Collector(threading.Thread):
                 HUB.set_status("offline", "Binary ssh tidak ditemukan")
                 return
             except Exception as exc:  # noqa: BLE001
-                HUB.set_status("offline", f"{type(exc).__name__}: {exc}")
+                try:
+                    if proc is not None:
+                        proc.wait(timeout=2)
+                except Exception:  # noqa: BLE001
+                    pass
+                tail = " | ".join(list(err_tail)[-2:])
+                detail = f"{type(exc).__name__}: {exc}"
+                if tail:
+                    detail = f"{detail} | {tail}"
+                HUB.set_status("offline", detail[:400])
             finally:
                 self.proc = None
                 if proc is not None:
@@ -652,6 +696,7 @@ class GpioAgent(threading.Thread):
             "-i", KEY_PATH,
             "-o", "IdentitiesOnly=yes",
             "-o", "PreferredAuthentications=publickey,password,keyboard-interactive",
+            "-o", "NumberOfPasswordPrompts=1",
             "-o", "StrictHostKeyChecking=accept-new",
             "-o", "LogLevel=ERROR",
             "-o", "ConnectTimeout=30",
@@ -701,6 +746,7 @@ class GpioAgent(threading.Thread):
         while not self.stop_event.is_set():
             env = self.ssh_env()
             proc = None
+            err_tail = deque(maxlen=10)
             try:
                 script = self.render_script()
                 self.upload_script(script, env)
@@ -722,6 +768,7 @@ class GpioAgent(threading.Thread):
                         for line in pipe:
                             line = line.strip()
                             if line:
+                                err_tail.append(line)
                                 self.error = line[:300]
                     except Exception:
                         pass
@@ -762,7 +809,11 @@ class GpioAgent(threading.Thread):
                 except subprocess.TimeoutExpired:
                     proc.kill()
             except Exception as exc:  # noqa: BLE001
-                self.error = f"{type(exc).__name__}: {exc}"
+                tail = " | ".join(list(err_tail)[-2:])
+                detail = f"{type(exc).__name__}: {exc}"
+                if tail:
+                    detail = f"{detail} | {tail}"
+                self.error = detail[:300]
             finally:
                 was_online = self.online
                 self.online = False
@@ -1084,7 +1135,7 @@ def perform_test_action(data):
         if on and not data.get("confirm"):
             raise ValueError("Konfirmasi relay diperlukan untuk mengaktifkan relay")
         duration = int(data.get("duration_ms") or 1000)
-        duration = max(50, min(15000, duration))
+        duration = max(50, min(20000, duration))
         return GPIO_AGENT.call({
             "cmd": "relay", "name": name, "on": on,
             "duration_ms": duration if on else 0,
@@ -1574,6 +1625,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({"ok": True, "user": public_user(user)})
 
     def do_POST(self):
+        t_recv = time.monotonic()
         parsed = urlparse(self.path)
         if not self.origin_ok():
             self.send_json({"ok": False, "error": "Origin ditolak"}, 403)
@@ -1625,11 +1677,17 @@ class Handler(BaseHTTPRequestHandler):
         try:
             user = self.current_user()
             if parsed.path == "/api/test/action":
+                t_agent = time.monotonic()
                 result = perform_test_action(data)
+                t_done = time.monotonic()
                 log_event("info", "hardware", f"Aksi testing: {data.get('action')}",
-                          {"payload": data}, actor=user["name"] if user else None,
+                          {"payload": data,
+                           "agent_ms": round((t_done - t_agent) * 1000, 1),
+                           "total_ms": round((t_done - t_recv) * 1000, 1)},
+                          actor=user["name"] if user else None,
                           ip=self.client_address[0])
-                self.send_json({"ok": True, "result": result.get("result", result)})
+                self.send_json({"ok": True, "result": result.get("result", result),
+                                "agent_ms": round((t_done - t_agent) * 1000, 1)})
             else:
                 result = perform_test_read(data)
                 if data.get("sensor") == "rfid":
@@ -1705,6 +1763,7 @@ def main():
     collector.start()
     GPIO_AGENT.start()
     print(f"Dashboard: http://{BIND}:{PORT}  ->  {HOST}")
+    print(f"SSH: {SSH_BIN}")
     print(f"Login RFID: {'aktif' if AUTH['enabled'] else 'nonaktif'} ({USERS.count()} akun)")
     if AUTH["error"]:
         print(f"PERINGATAN: {AUTH['error']}")

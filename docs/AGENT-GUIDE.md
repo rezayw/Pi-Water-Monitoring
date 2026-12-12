@@ -44,9 +44,10 @@ yang perlu di-install permanen di Pi; script dikirim saat server start.
 - **Jangan mengarang pin atau polaritas.** Sumber kebenaran pin adalah
   `devices.json`. Polaritas harus diverifikasi ke hardware; lihat
   `docs/HARDWARE.md`.
-- **Relay:** aktifkan hanya dengan konfirmasi, pulse singkat, dan lepaskan pin
-  kembali ke input setelah auto-off. Jangan pernah menahan relay dalam keadaan
-  ON tanpa pengawasan.
+- **Relay:** aktifkan hanya dengan konfirmasi, pulse singkat, lalu tahan pin di
+  level OFF setelah auto-off (`relay_release_to_input: false`). Jangan melepas
+  pin ke input pada board ini: input mengambang bisa menyalakan relay. Jangan
+  pernah menahan relay dalam keadaan ON tanpa pengawasan.
 - **Buzzer:** perangkat saat ini **aktif LOW**. OFF = GPIO HIGH. Jangan
   membalik `active_high` tanpa mengecek hardware; bug “buzzer berbunyi terus”
   pernah terjadi karena flag ini salah.
@@ -130,7 +131,8 @@ git-bash/MSYS, jadi jangan memakai built-in PowerShell.
 
 - Pi 4 Model B Rev 1.1, 4 core, RAM 4 GB, hostname `lab`.
 - LED: GREEN GP12, YELLOW GP13, RED GP19, WHITE GP26.
-- Relay: K1 GP16, K2 GP20, K3 GP21, K4 GP24; default aktif LOW.
+- Relay: K1 GP16, K2 GP20, K3 GP21, K4 GP24; board ini **aktif LOW**
+  (LOW = ON, HIGH = OFF) dan pin ditahan OFF setelah pulse.
 - Buzzer: GP18, **aktif LOW** (`active_high: false`).
 - Tombol: START GP17, STOP GP27, EMERGENCY GP22, RESET GP23; aktif LOW.
 - HX711: DT GP5, SCK GP6.
@@ -153,5 +155,6 @@ git-bash/MSYS, jadi jangan memakai built-in PowerShell.
 - [ ] Aksi yang diubah diuji lewat API dan UI.
 - [ ] Loading state, error state, dan empty state tidak rusak.
 - [ ] Tidak ada overflow horizontal di 390/1024/1440 px.
-- [ ] Output dimatikan setelah tes; relay kembali input; buzzer OFF.
+- [ ] Output dimatikan setelah tes; relay OFF tertahan (bukan input); buzzer OFF.
+- [ ] VCC modul relay di 5V (pin 2/4) dan polaritas diverifikasi dengan beban.
 - [ ] Dokumen di `docs/` diperbarui bila kontrak/perilaku berubah.

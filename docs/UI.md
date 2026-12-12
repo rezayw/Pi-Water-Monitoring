@@ -69,6 +69,7 @@ Jangan menambah view baru tanpa menangani start/stop polling dan hash.
 | `testTimer`, `testTempTimer`, `testLoadTimer`, `testLoadStart` | timer testing |
 | `testBusy` | lock operasi manual/otomatis |
 | `testRelayActiveLow` | polaritas relay dari server |
+| `testRelayUntil` | deadline hitung mundur pulse relay per nama |
 
 State tidak disimpan ke localStorage; reload mengembalikan default.
 
@@ -190,8 +191,13 @@ saat sensor otomatis sedang membaca.
 ### Kontrol dan safety
 
 - LED: tombol ON/OFF per channel, event delegation `#led-list`.
-- Relay: Pulse 1 detik + `window.confirm`, OFF per relay. Server juga
-  mewajibkan `confirm:true`; relay auto-off dan pin dilepas.
+- Relay: Pulse 20 detik + `window.confirm`, dengan hitung mundur di kolom
+  status (`S.testRelayUntil`, ikut polling 1 detik), OFF per relay. Hitung
+  mundur baru dimulai setelah POST sukses (relay benar-benar ON), jadi angka
+  20 tampil bersamaan dengan klik relay. Pesan status menyertakan durasi
+  request (`· N ms`) untuk mendiagnosis jeda.
+- Aksi manual (relay/LED/buzzer/all-off) dikirim dengan `fast: true`: tidak
+  menunggu `S.testBusy` dari pembacaan sensor (yang bisa sampai 3 detik).
 - Buzzer: 0,4 dtk, 1,5 dtk, OFF. Hardware aktif LOW; hint UI harus konsisten.
 - Tombol: status live + reset hitungan.
 - RFID: baca 5 detik.

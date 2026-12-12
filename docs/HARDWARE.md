@@ -89,19 +89,33 @@ mengubah pin menjadi output atau melepas relay ke input.
 |---|---|---|---|
 | Tombol | Aktif LOW | `active_low: true` | Pull-up internal; tekan = LOW |
 | LED | Aktif HIGH | kode `HIGH = ON` | Verifikasi fisik jika LED diganti |
-| Relay | Aktif **LOW** (default) | `relay_active_low: true` | LOW = ON, HIGH = OFF |
+| Relay | Aktif **LOW** | `relay_active_low: true` | LOW = ON, HIGH = OFF; diverifikasi dengan beban pompa 2026-12-12 |
 | Buzzer | Aktif **LOW** | `buzzer.active_high: false` | LOW = bunyi, HIGH = diam |
 
 ### Relay
 
+- Modul relay K1–K4 di board ini **aktif LOW**: GPIO LOW = koil aktif, kontak
+  menutup. Pin input modul punya pull-up, jadi saat pin mengambang (input)
+  relay OFF.
+- Jangan menentukan polaritas dari bunyi klik. Klik juga terjadi saat relay
+  lepas. Verifikasi dengan beban: pompa harus jalan ketika pin LOW.
 - `relay_off_level()` = HIGH jika aktif LOW.
 - `relay_on_level()` = LOW jika aktif LOW.
 - Hanya relay target yang diinisialisasi, bukan semua relay sekaligus.
-- Setelah pulse/off, pin relay **dilepas ke input** (`release_relay`) agar
-  level yang salah tidak menahan beban lama.
-- UI meminta konfirmasi sebelum pulse; server membatasi durasi 50–15000 ms.
-- Jika relay tidak klik, artinya polaritas hardware mungkin aktif HIGH:
-  gunakan tombol logika relay di kartu Relay, lalu pulse pendek lagi.
+- Setelah pulse/off, `release_relay()` melepas pin ke input **hanya jika**
+  `relay_release_to_input` bernilai true. Board ini memakai `false`: pin
+  ditahan di level OFF (HIGH) sebagai output, supaya kondisi idle tidak
+  bergantung pada level mengambang.
+- Modul relay wajib disuplai **5V (pin fisik 2 atau 4)** dan GND (pin 6).
+  Dengan 3.3V relay hanya menarik sebentar lalu lepas dan kontak tidak
+  menutup (gejala: klik ~2 detik, continuity COM–NO tidak pernah nyambung).
+- UI meminta konfirmasi sebelum pulse; server membatasi durasi 50–20000 ms.
+  Tombol Pulse memakai 20 detik dengan hitung mundur di kartu Relay.
+- Relay adalah saklar kering: kontak NO tidak mengeluarkan tegangan. Pompa
+  harus disuplai lewat **5V → COM**, **NO → +pompa**, **−pompa → GND**. Tanpa
+  kabel di COM, relay tetap klik tapi beban tidak mendapat arus.
+- Jika relay tidak klik, cek mode logika relay di kartu Relay, lalu pulse
+  pendek lagi.
 - Jangan pernah menempelkan relay ON tanpa pengawasan.
 
 ### Buzzer
@@ -264,8 +278,9 @@ Snapshot:
   belum diklaim driver.
 - Pin yang menjadi output (LED/buzzer/relay yang sedang diinisialisasi)
   dihitung `used` oleh API mentah; UI menampilkannya sebagai **Dipakai**.
-- Pin relay yang sudah dilepas ke input kembali menjadi **Terpasang**, bukan
-  **Bebas**, karena masih ada di `devices.json`.
+- Pin relay yang ditahan OFF sebagai output tetap **Dipakai** di UI, karena
+  memang sedang diklaim driver. Pin kembali **Terpasang** hanya setelah agent
+  berhenti (pin kembali input).
 
 ## 11. Aturan safety
 

@@ -1,6 +1,7 @@
 {
   "source": "ot-lab/09_integrated_hardware_test.py + test buzzer GPIO18",
   "relay_active_low": true,
+  "relay_release_to_input": false,
   "buttons": [
     { "name": "START", "pin": 17, "active_low": true },
     { "name": "STOP", "pin": 27, "active_low": true },

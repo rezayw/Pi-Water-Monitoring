@@ -11,6 +11,7 @@ Configuration is injected by the server (placeholders below).
 import glob
 import json
 import os
+import queue
 import statistics
 import sys
 import threading
@@ -19,6 +20,10 @@ from contextlib import redirect_stdout
 
 DEVICES = json.loads(__DEVICES_JSON__)
 RELAY_ACTIVE_LOW = __RELAY_ACTIVE_LOW__
+# Modul relay punya pull-up di input. Dengan relay_release_to_input=false, pin
+# ditahan di level OFF sebagai output agar kondisi idle tidak bergantung pada
+# level mengambang (bisa ON atau OFF tergantung modul).
+RELAY_RELEASE_TO_INPUT = bool(DEVICES.get("relay_release_to_input", True))
 
 try:
     import RPi.GPIO as GPIO
@@ -60,6 +65,51 @@ button_state = {
 }
 hx = None
 
+TRACE_PATH = "/tmp/otlab_relay_trace.log"
+
+
+def trace(msg):
+    """Jejak relay untuk diagnosis; gagal tulis tidak boleh mengganggu agent."""
+    try:
+        stamp = time.strftime("%H:%M:%S") + (".%03d" % (int(time.time() * 1000) % 1000))
+        with open(TRACE_PATH, "a") as fh:
+            fh.write("%s %s\n" % (stamp, msg))
+    except OSError:
+        pass
+
+# --- command dispatch -------------------------------------------------------
+# The stdin reader must never block: a sensor read (HX711 ~450 ms, DS18B20
+# ~790 ms, RFID up to 5 s) would otherwise hold back output commands queued
+# behind it. Output commands run in their own thread; sensor commands go to a
+# single serial worker so the sensors are never accessed concurrently.
+SENSOR_COMMANDS = {"read_thermometer", "read_loadcell", "read_rfid"}
+STDOUT_LOCK = threading.Lock()
+STDOUT = sys.stdout  # responses always go here, even inside redirect_stdout()
+sensor_queue = queue.Queue()
+
+
+def emit(payload):
+    with STDOUT_LOCK:
+        print(json.dumps(payload, separators=(",", ":")), file=STDOUT, flush=True)
+
+
+def run_command(req, req_id):
+    try:
+        response = handle(req)
+    except Exception as exc:  # noqa: BLE001
+        response = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    response["id"] = req_id
+    emit(response)
+
+
+def sensor_worker():
+    while True:
+        item = sensor_queue.get()
+        if item is None:
+            break
+        req, req_id = item
+        run_command(req, req_id)
+
 
 def relay_off_level():
     return GPIO.HIGH if relay_active_low else GPIO.LOW
@@ -95,11 +145,32 @@ def ensure_relay(name):
 
 
 def release_relay(name):
-    try:
-        GPIO.setup(RELAYS[name], GPIO.IN)
-    except Exception:
-        pass
-    relay_state[name] = False
+    trace(f"release_relay name={name} to_input={RELAY_RELEASE_TO_INPUT}")
+    with lock:
+        try:
+            if RELAY_RELEASE_TO_INPUT:
+                GPIO.setup(RELAYS[name], GPIO.IN)
+            else:
+                GPIO.setup(RELAYS[name], GPIO.OUT, initial=relay_off_level())
+        except Exception:
+            pass
+        relay_state[name] = False
+
+
+def init_relay_outputs_off():
+    """Tahan semua relay di level OFF sebagai output.
+
+    Board dengan relay_release_to_input=false: pin input mengambang HIGH
+    (pull-up modul) dan relay aktif HIGH, jadi pin yang tidak di-drive berarti
+    relay ON. Fungsi ini dipakai saat start dan sesudah GPIO.cleanup().
+    """
+    for name, pin in RELAYS.items():
+        try:
+            GPIO.setup(pin, GPIO.OUT, initial=relay_off_level())
+        except Exception:
+            pass
+        with lock:
+            relay_state[name] = False
 
 
 def cancel_timer(key):
@@ -152,53 +223,57 @@ def set_buzzer(on, duration_ms=0):
 def set_relay(name, on, duration_ms=0):
     if name not in RELAYS:
         raise ValueError(f"Relay tidak dikenal: {name}")
-    ensure_relay(name)
-    pin = RELAYS[name]
-    GPIO.output(pin, relay_on_level() if on else relay_off_level())
+    trace(f"set_relay name={name} on={on} duration_ms={duration_ms} active_low={relay_active_low}")
     with lock:
+        ensure_relay(name)
+        pin = RELAYS[name]
+        GPIO.output(pin, relay_on_level() if on else relay_off_level())
         relay_state[name] = bool(on)
-    cancel_timer("relay:" + name)
-    if on and duration_ms:
-        seconds = min(15.0, max(0.05, float(duration_ms) / 1000.0))
+        cancel_timer("relay:" + name)
+        if on and duration_ms:
+            seconds = min(20.0, max(0.05, float(duration_ms) / 1000.0))
 
-        def off():
-            try:
-                GPIO.output(pin, relay_off_level())
-            except Exception:
-                pass
-            with lock:
-                relay_state[name] = False
-            time.sleep(0.15)
+            def off():
+                trace(f"auto_off name={name} pin={pin}")
+                try:
+                    GPIO.output(pin, relay_off_level())
+                except Exception:
+                    pass
+                with lock:
+                    relay_state[name] = False
+                time.sleep(0.15)
+                release_relay(name)
+
+            schedule_off("relay:" + name, seconds, off)
+        elif not on:
+            time.sleep(0.05)
             release_relay(name)
-
-        schedule_off("relay:" + name, seconds, off)
-    elif not on:
-        time.sleep(0.05)
-        release_relay(name)
-    return {"name": name, "on": bool(on), "pin": pin, "duration_ms": duration_ms}
+    return {"name": name, "on": bool(on), "pin": RELAYS[name], "duration_ms": duration_ms}
 
 
 def all_off():
-    for timer in list(timers.values()):
-        timer.cancel()
-    timers.clear()
-    for name, pin in LEDS.items():
-        try:
-            GPIO.output(pin, GPIO.LOW)
-        except Exception:
-            pass
-        led_state[name] = False
-    GPIO.output(BUZZER_PIN, buzzer_level(False))
-    globals()["buzzer_on"] = False
-    if relay_ready:
-        for name in list(relay_ready):
-            pin = RELAYS[name]
+    trace("all_off")
+    with lock:
+        for timer in list(timers.values()):
+            timer.cancel()
+        timers.clear()
+        for name, pin in LEDS.items():
             try:
-                GPIO.output(pin, relay_off_level())
+                GPIO.output(pin, GPIO.LOW)
             except Exception:
                 pass
-            release_relay(name)
-    return {"leds": dict(led_state), "buzzer": False, "relays": dict(relay_state), "relay_ready": bool(relay_ready)}
+            led_state[name] = False
+        GPIO.output(BUZZER_PIN, buzzer_level(False))
+        globals()["buzzer_on"] = False
+        if relay_ready:
+            for name in list(relay_ready):
+                pin = RELAYS[name]
+                try:
+                    GPIO.output(pin, relay_off_level())
+                except Exception:
+                    pass
+                release_relay(name)
+        return {"leds": dict(led_state), "buzzer": False, "relays": dict(relay_state), "relay_ready": bool(relay_ready)}
 
 
 def status():
@@ -233,16 +308,18 @@ def status():
 
 def set_relay_mode(active_low):
     global relay_active_low
-    if relay_ready:
-        off = GPIO.HIGH if active_low else GPIO.LOW
-        for name in list(relay_ready):
-            try:
-                GPIO.output(RELAYS[name], off)
-            except Exception:
-                pass
-            release_relay(name)
-    relay_active_low = bool(active_low)
-    return {"relay_active_low": relay_active_low, "relay_ready": bool(relay_ready)}
+    with lock:
+        if relay_ready:
+            off = GPIO.HIGH if active_low else GPIO.LOW
+            for name in list(relay_ready):
+                try:
+                    GPIO.output(RELAYS[name], off)
+                except Exception:
+                    pass
+                release_relay(name)
+        relay_active_low = bool(active_low)
+        ready = bool(relay_ready)
+    return {"relay_active_low": relay_active_low, "relay_ready": ready}
 
 
 def read_thermometer():
@@ -407,6 +484,7 @@ def handle(cmd):
 
 def cleanup():
     stop_event.set()
+    sensor_queue.put(None)
     for timer in list(timers.values()):
         try:
             timer.cancel()
@@ -420,17 +498,27 @@ def cleanup():
         GPIO.cleanup()
     except Exception:
         pass
+    if not RELAY_RELEASE_TO_INPUT:
+        # cleanup() melepas semua pin ke input; pada board ini input = relay ON.
+        try:
+            GPIO.setmode(GPIO.BCM)
+        except Exception:
+            pass
+        init_relay_outputs_off()
 
 
 def main():
     setup_buttons()
     setup_leds()
+    if not RELAY_RELEASE_TO_INPUT:
+        init_relay_outputs_off()
     threading.Thread(target=button_monitor, daemon=True).start()
-    print(json.dumps({"event": "ready", "pins": {
+    threading.Thread(target=sensor_worker, daemon=True).start()
+    emit({"event": "ready", "pins": {
         "buttons": BUTTONS, "leds": LEDS, "relays": RELAYS,
         "buzzer": BUZZER_PIN, "hx711": [HX711_DT, HX711_SCK],
         "rfid_rst": RFID.get("rst_pin"),
-    }}), flush=True)
+    }})
 
     try:
         for line in sys.stdin:
@@ -442,12 +530,12 @@ def main():
             except json.JSONDecodeError:
                 continue
             req_id = req.get("id")
-            try:
-                response = handle(req)
-            except Exception as exc:  # noqa: BLE001
-                response = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-            response["id"] = req_id
-            print(json.dumps(response, separators=(",", ":")), flush=True)
+            if req.get("cmd") in SENSOR_COMMANDS:
+                # Serial worker: sensors must not be read concurrently.
+                sensor_queue.put((req, req_id))
+            else:
+                # Output commands answer immediately, even mid sensor read.
+                threading.Thread(target=run_command, args=(req, req_id), daemon=True).start()
     except KeyboardInterrupt:
         pass
     finally:

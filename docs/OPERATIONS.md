@@ -40,7 +40,7 @@ Restart setelah mengubah `server.py`, `devices.json`, atau `gpio_agent.py`:
 | env `LOG_RETENTION_DAYS` | retensi log dalam hari, default 180 |
 | env `PORT` | default 8787 |
 | env `BIND` | default 127.0.0.1 |
-| env `SSH_BIN` | path ssh bila tidak ada di PATH |
+| env `SSH_BIN` | override path ssh; tanpa ini server memilih ssh dari Git (bukan Windows OpenSSH) karena askpass POSIX |
 | env `GPIO_PYTHON` | Python venv agent, default `/home/lab/ot-lab/.venv/bin/python3` |
 
 Catatan keamanan:
@@ -174,12 +174,20 @@ konflik wiring. Jangan biarkan menyala lama; lepaskan daya buzzer.
 - Backup file lama sebelum menulis.
 - Jika raw tidak stabil, periksa wiring HX711, power, dan kestabilan mekanik.
 
-### Relay tidak klik
+### Relay tidak klik atau beban tidak menyala
 
-- Coba pulse pendek dengan konfirmasi.
-- Jika tidak klik, ganti logika relay di kartu Relay (aktif LOW ↔ HIGH).
-- Setelah pulse, pin dilepas ke input; ini normal.
-- Jangan menahan relay ON untuk “melihat apakah bekerja”.
+- Pastikan VCC modul relay di **5V (pin fisik 2 atau 4)** dan GND ke pin 6.
+  Dengan 3.3V koil hanya menarik ~2 detik lalu lepas dan COM–NO tidak pernah
+  menutup.
+- Board ini **aktif LOW**: pompa/beban harus aktif saat pin LOW. Bunyi klik
+  bukan bukti polaritas — klik juga terjadi saat relay lepas.
+- Setelah pulse, pin ditahan di level OFF (HIGH) sebagai output; ini normal,
+  bukan dilepas ke input.
+- Jangan menahan relay ON untuk “melihat apakah bekerja” tanpa pengawasan.
+
+Jejak relay di Pi: `/tmp/otlab_relay_trace.log` mencatat setiap `set_relay`
+(nama, on/off, durasi), `auto_off`, dan `release_relay` dengan timestamp —
+dipakai untuk memastikan perintah dan durasi yang benar-benar diterima agent.
 
 ### Agent testing offline
 
@@ -208,6 +216,14 @@ dan lifecycle.
 - Cek `ssh/.env` tanpa mencetak nilainya.
 - Server mencoba key dulu; jika key tidak authorized, fallback password.
 - Port 8787 bentrok: `set PORT=8790 && py -3 server.py`.
+- `BrokenPipeError: [Errno 32] Broken pipe` berulang + log Pi penuh
+  `Failed password`: server memakai `C:\Windows\System32\OpenSSH\ssh.exe`
+  (jalur `start.bat` dari Explorer), yang tidak bisa menjalankan askpass
+  `#!/bin/sh` (`CreateProcessW failed error:193`). Key ber-passphrase tidak
+  pernah terbuka, lalu fallback password memakai passphrase → ditolak dan
+  `PerSourcePenalties` memblokir PC. Server sekarang otomatis memilih ssh dari
+  Git (`…\Git\usr\bin\ssh.exe`); startup log mencetak baris `SSH: …`. Paksa
+  manual dengan `set SSH_BIN=C:\Program Files\Git\usr\bin\ssh.exe`.
 
 ### UI masih menampilkan kode lama
 

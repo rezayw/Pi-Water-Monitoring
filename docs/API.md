@@ -280,8 +280,8 @@ Agent offline:
 ```
 
 `relay_ready` berarti setidaknya satu relay pernah diinisialisasi sejak agent
-start. Pin relay tetap dilepas ke input setelah pulse; `relay_ready` tidak
-berarti relay sedang ON.
+start. Pin relay ditahan di level OFF sebagai output setelah pulse (board ini
+`relay_release_to_input: false`); `relay_ready` tidak berarti relay sedang ON.
 
 ## POST `/api/test/action`
 
@@ -295,7 +295,7 @@ Origin, jika dikirim, harus `127.0.0.1`, `localhost`, atau `::1`.
 | `all_off` | `{}` | semua output off |
 | `led` | `{"name":"GREEN","on":true}` | nama harus ada di `leds` |
 | `buzzer` | `{"on":true,"duration_ms":400}` | durasi 0–5000; on tanpa durasi → 500 ms |
-| `relay` | `{"name":"IN1","on":true,"confirm":true,"duration_ms":1000}` | `confirm` wajib saat on; durasi 50–15000 |
+| `relay` | `{"name":"IN1","on":true,"confirm":true,"duration_ms":20000}` | `confirm` wajib saat on; durasi 50–20000 |
 | `relay_mode` | `{"active_low":true}` | harus boolean |
 | `reset_buttons` | `{}` | reset hitungan event |
 
@@ -318,8 +318,9 @@ Catatan:
 - `buzzer` ON tanpa `duration_ms` tetap diberi 500 ms; tidak ada ON permanen
   dari API. OFF mengirim `on:false`.
 - Relay ON tanpa `confirm` ditolak 400.
-- Relay yang ON akan auto-off dan pin dilepas ke input.
-- `relay_mode` mengganti polaritas relay yang sedang aktif dan melepaskannya.
+- Relay yang ON akan auto-off dan pin ditahan di level OFF (HIGH untuk relay
+  aktif LOW), bukan dilepas ke input.
+- `relay_mode` mengganti polaritas relay yang sedang aktif dan menahannya OFF.
 - `all_off` mematikan LED, buzzer, dan relay yang pernah diinisialisasi.
 
 ## POST `/api/test/read`

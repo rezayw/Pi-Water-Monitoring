@@ -33,7 +33,8 @@ Raspberry Pi 4 `lab`.
 - Loadcell: kapasitas **1000 mL**, terbaca **±243 mL** pada snapshot ini.
 - Buzzer GP18 **aktif LOW**; OFF = HIGH. Buzzer yang terus berbunyi sudah
   diperbaiki dengan `active_high: false`.
-- Relay default aktif LOW; pin relay dilepas ke input setelah pulse.
+- Relay aktif LOW di board ini (LOW = ON, diverifikasi dengan beban pompa);
+  pin ditahan HIGH (OFF) setelah pulse.
 - Akun & role: `data/users.db`; seed Admin dari `auth.json`; role Observer,
   Tester, Admin dengan izin server-side.
 - RFID RC522 firmware `0x92`; pembacaan tanpa kartu timeout 5 detik.
